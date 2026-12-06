@@ -21,7 +21,7 @@ Si configura un PC alla volta, compilando un **profilo JSON** e lanciando uno sc
 ## Prerequisiti (per ogni PC)
 
 1. **KopiaUI installato** ([kopia.io/docs/installation](https://kopia.io/docs/installation/)).
-2. **Bucket S3 e utente IAM** dedicati al PC, con permessi minimi sul solo bucket. Le chiavi (`AKIA...`) e la password del repository vanno salvate nel password manager **prima** di iniziare: senza la password del repository non si ripristina nulla.
+2. **Bucket S3 e utente IAM** dedicati al PC, con permessi minimi sul solo bucket (esempio in [`docs/iam-policy.esempio.json`](docs/iam-policy.esempio.json), vedi *Sicurezza*). Le chiavi (`AKIA...`) e la password del repository vanno salvate nel password manager **prima** di iniziare: senza la password del repository non si ripristina nulla.
 3. L'utente che usa il PC deve essere **amministratore** del PC: l'attività gira con il suo account e con privilegi elevati.
 4. I file del kit in una cartella fissa, per esempio `C:\Scripts` (conviene tenerla nell'elenco `sorgenti`, così anche gli script finiscono nel backup).
 
@@ -57,7 +57,7 @@ Lo script si può rilanciare senza danni: se il repository esiste lo salta, ment
 | `retention` | Quante copie tenere: `latest`, `hourly`, `daily`, `weekly`, `monthly`, `annual` | 3 / 0 / 7 / 4 / 6 / 0 |
 | `compressione` | Algoritmo di compressione di Kopia | `zstd-fastest` |
 | `sorgenti` | Cartelle o file da salvare. Si possono usare `%USERPROFILE%`, `%APPDATA%`, `%LOCALAPPDATA%` | obbligatorio |
-| `esclusioni` | Pattern da non salvare (sintassi `.gitignore`) | nessuna |
+| `esclusioni` | Pattern da non salvare (sintassi `.gitignore`). Se il campo manca si esclude `.git/`; `[]` non esclude nulla | `[".git/"]` |
 | `email` | Avvisi email, vedi sotto | disattivati |
 
 Nel JSON i backslash vanno raddoppiati: `"%USERPROFILE%\\Documents"`.
@@ -139,19 +139,54 @@ Limite noto: se il PC è spento, nessuno è collegato o l'attività non parte, n
 
 ## Sicurezza
 
-- Nel profilo **non ci sono segreti**, quindi si può tenere nella documentazione del PC. `profilo.json` è comunque escluso dalla repo.
-- Lo script, il profilo e `kopia-s3-installa.ps1` ricevono permessi `icacls` che li rendono modificabili solo da amministratori, SYSTEM e utente del PC, perché il backup gira con privilegi elevati.
-- Chiavi AWS e password del repository: password manager. Usa un utente IAM per PC con permessi sul solo bucket.
+### Dove stanno i segreti
 
-## Aggiornare un PC già configurato con la versione precedente
+| Segreto | Dove | Note |
+|---|---|---|
+| Chiavi AWS (`AKIA...`) | Chieste durante l'installazione; Kopia le conserva nel file `%APPDATA%\kopia\repository-s3.config` del profilo utente | Protette dai permessi del profilo Windows. Usa un utente IAM per PC con permessi minimi, così una chiave rubata non apre gli altri PC |
+| Password del repository | Chiesta durante l'installazione; Kopia la conserva per l'utente | I dati sono cifrati lato client da Kopia prima di arrivare su S3: senza questa password il contenuto del bucket è illeggibile, **anche per te** |
+| Password SMTP | Chiesta durante l'installazione; Kopia la salva nel profilo di notifica del repository | Usa una casella dedicata agli avvisi o una password per le app, non la password personale |
 
-La versione precedente usava `kopia-s3-sorgenti.txt` e i parametri `-Bucket` / `-Prefisso`.
+Nel profilo e nella repo **non ci sono segreti**. `profilo.json` è comunque escluso dalla repo (contiene nomi di bucket e indirizzi email). Le variabili d'ambiente dell'uso non interattivo valgono solo per quella sessione: non scriverle in script o nel profilo.
+
+Lo script passa la password SMTP a Kopia come argomento (`--smtp-password`): durante la configurazione compare quindi per qualche istante nella riga di comando del processo, visibile ad altri utenti del PC con privilegi di amministratore. Le chiavi AWS e la password del repository passano invece da variabili d'ambiente del processo. Per questo la configurazione va fatta su PC non condivisi con persone di cui non ci si fida.
+
+### Utente IAM e bucket
+
+Un utente IAM per ogni PC, con una policy limitata al solo prefisso del PC: vedi [`docs/iam-policy.esempio.json`](docs/iam-policy.esempio.json) (sostituisci `NOME-BUCKET` e `nome-pc`; prova con un primo backup, perché i permessi esatti dipendono dalla versione di Kopia). Sul bucket è bene attivare:
+
+- **Block Public Access** su tutto il bucket;
+- **Versioning**, per recuperare dati dopo una cancellazione accidentale o una chiave compromessa (aggiungi una regola di scadenza per le versioni non correnti, altrimenti lo spazio cresce);
+- cifratura predefinita lato server (SSE-S3), in aggiunta a quella di Kopia.
+
+### Modello di fiducia degli script
+
+Il backup gira con **privilegi elevati** (per le shadow copy VSS). Chi riesce a modificare gli script o il profilo ottiene quindi l'esecuzione di codice come amministratore. Per questo `kopia-s3-installa.ps1`:
+
+- rende la cartella del kit (e il suo contenuto) scrivibile **solo da amministratori e SYSTEM**; l'utente del PC la può solo leggere ed eseguire. Un programma lanciato dall'utente senza elevazione non può quindi alterare gli script per farsi eseguire elevato al backup successivo;
+- controlla il profilo prima di usarlo (formato di bucket, prefisso e regione, percorsi assoluti e senza virgolette) e passa i valori a Kopia come argomenti singoli, senza costruire comandi da testo;
+- avvisa se `kopia.exe` si trova in una cartella scrivibile senza privilegi (`%LOCALAPPDATA%`): installa KopiaUI per tutti gli utenti.
+
+Conseguenza pratica: per **modificare `profilo.json`**, fare `git pull` o rilanciare lo script serve un terminale o un editor **aperto come amministratore**. Metti la cartella in un percorso che non sia condiviso con altri utenti (per esempio `C:\Scripts`).
+
+### Lo script non è firmato
+
+Si lancia con `-ExecutionPolicy Bypass` solo per questo comando. Prima di eseguire una copia scaricata, leggi gli script: sono pochi e commentati.
+
+## Aggiornare un PC configurato con una versione precedente
+
+Le versioni precedenti usavano `kopia-s3-sorgenti.txt` e i parametri `-Bucket` / `-Prefisso`.
 
 1. Crea `profilo.json` con le stesse cartelle (ex `kopia-s3-sorgenti.txt`), lo stesso bucket e lo stesso prefisso.
 2. Sostituisci i due script in `C:\Scripts` con quelli nuovi.
 3. Rilancia `kopia-s3-installa.ps1` come amministratore: il repository esistente viene riutilizzato.
 4. Cancella `kopia-s3-sorgenti.txt`: non viene più letto.
 
+
 ## Sviluppo
 
-Le modifiche sono tracciate in questa repo Git. Gli script usano solo caratteri ASCII (Windows PowerShell 5.1 legge male l'UTF-8 senza BOM): niente lettere accentate nel codice, usare `e'`.
+Gli script usano solo caratteri ASCII (Windows PowerShell 5.1 legge male l'UTF-8 senza BOM): niente lettere accentate nel codice, usare `e'`. Prima di ogni commit controlla che non ci siano segreti o file `profilo.json`.
+
+## Licenza
+
+[MIT](LICENSE). Kopia è un progetto separato, con la sua licenza. Il kit è fornito senza garanzie: **prova sempre un ripristino** prima di fidarti di un backup.

@@ -46,6 +46,8 @@ foreach ($riga in @($profilo.sorgenti)) {
     if (-not $riga) { continue }
     $p = [Environment]::ExpandEnvironmentVariables(([string]$riga).Trim()).TrimEnd('\')
     if (-not $p) { continue }
+    # Solo percorsi assoluti e senza virgolette: un valore tipo "-x" o con " verrebbe preso da Kopia come opzione.
+    if ($p.Contains('"') -or -not [IO.Path]::IsPathRooted($p)) { Write-Log "ATTENZIONE: percorso non valido, saltato: $p"; $mancanti++; continue }
     if (Test-Path -LiteralPath $p) { $sources += $p }
     else { Write-Log "ATTENZIONE: cartella non trovata, saltata: $p"; $mancanti++ }
 }

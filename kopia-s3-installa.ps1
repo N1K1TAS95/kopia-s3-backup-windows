@@ -39,7 +39,9 @@ function Stop-Installa([string]$msg) {
 }
 function Write-Passo([string]$msg) { Write-Host ''; Write-Host "=== $msg ===" -ForegroundColor Cyan }
 function ConvertTo-PlainText([Security.SecureString]$s) {
-    [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s))
+    $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($s)
+    try { return [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) }
+    finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }   # azzera la copia in memoria
 }
 function Get-Valore($oggetto, [string]$nome, $predefinito) {
     if ($oggetto -and $oggetto.PSObject.Properties[$nome] -and $null -ne $oggetto.$nome -and "$($oggetto.$nome)" -ne '') { return $oggetto.$nome }
@@ -64,7 +66,9 @@ $rdp       = [bool](Get-Valore $p 'avviaSuDisconnessioneRdp' $true)
 $ret       = Get-Valore $p 'retention' $null
 $compress  = [string](Get-Valore $p 'compressione' 'zstd-fastest')
 $sorgenti  = @(Get-Valore $p 'sorgenti' @()) | Where-Object { $_ } | ForEach-Object { "$_".Trim() }
-$esclusioni = @(Get-Valore $p 'esclusioni' @()) | Where-Object { $_ } | ForEach-Object { "$_" }
+# Se "esclusioni" non c'e' nel profilo si esclude solo .git/; un elenco vuoto ([]) non esclude nulla.
+if ($p.PSObject.Properties['esclusioni']) { $esclusioni = @($p.esclusioni) } else { $esclusioni = @('.git/') }
+$esclusioni = @($esclusioni | Where-Object { $_ } | ForEach-Object { "$_" })
 $mail      = Get-Valore $p 'email' $null
 $mailOn    = [bool](Get-Valore $mail 'abilitata' $false)
 
@@ -72,6 +76,14 @@ $errori = @()
 if (-not (Get-Valore $p 'bucket' $null))   { $errori += '"bucket" mancante' }
 if (-not (Get-Valore $p 'prefisso' $null)) { $errori += '"prefisso" mancante' }
 if ($sorgenti.Count -eq 0)                 { $errori += '"sorgenti" vuoto: nessuna cartella da salvare' }
+# Valori che finiscono nella riga di comando di Kopia o in un percorso S3: solo caratteri attesi.
+if ($p.bucket -and ([string]$p.bucket).Trim() -notmatch '^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$') { $errori += '"bucket" non valido (3-63 caratteri: minuscole, cifre, punti, trattini)' }
+if ($p.prefisso -and ([string]$p.prefisso).Trim().Trim('/') -notmatch '^[A-Za-z0-9._/-]+$') { $errori += '"prefisso" non valido (solo lettere, cifre, . _ - /)' }
+if ($regione -notmatch '^[a-z]{2}(-[a-z]+)+-\d$') { $errori += "regione non valida: '$regione'" }
+foreach ($s in $sorgenti) {
+    $x = [Environment]::ExpandEnvironmentVariables($s)
+    if ($x.Contains('"') -or -not [IO.Path]::IsPathRooted($x)) { $errori += "sorgente non valida (serve un percorso assoluto, senza virgolette): $s" }
+}
 if ($orari.Count -eq 0 -and -not $bloccoSch -and -not $rdp) { $errori += 'nessun avvio previsto: "orari" vuoto e blocco schermo / RDP disattivati' }
 foreach ($o in $orari) { if ($o -notmatch '^([01]?\d|2[0-3]):[0-5]\d$') { $errori += "orario non valido: '$o' (usare HH:mm)" } }
 if ($mailOn) {
@@ -111,6 +123,9 @@ if (-not (Test-Path $script)) { Stop-Installa "Manca $script" }
 
 Write-Host "Utente:     $io"
 Write-Host "Kopia:      $kopia"
+if ($kopia -like "$env:LOCALAPPDATA*") {
+    Write-Host "ATTENZIONE: kopia.exe e' in una cartella scrivibile senza privilegi ($env:LOCALAPPDATA): l'attivita' lo eseguirebbe elevato. Meglio KopiaUI installato per tutti gli utenti (Program Files)." -ForegroundColor Yellow
+}
 Write-Host "Repository: s3://$bucketV/$prefissoV ($regione)"
 Write-Host "Orari:      $($orari -join ', ')$(if ($bloccoSch) { ' + blocco schermo' })$(if ($rdp) { ' + disconnessione RDP' })"
 if ($mailOn) { Write-Host "Email:      $($mail.server):$($mail.porta) utente $($mail.utente) -> $($mail.a)" } else { Write-Host 'Email:      non configurate' }
@@ -180,13 +195,19 @@ Write-Host "Policy globale aggiornata ($($esclusioni.Count) esclusioni)." -Foreg
 
 # --- 3. Attivita' pianificata ---
 Write-Passo "3. Attivita' pianificata"
-# Il backup gira con privilegi elevati: i file del kit devono essere modificabili solo da amministratori,
-# SYSTEM e l'utente del PC (altrimenti un altro utente potrebbe fargli eseguire codice come amministratore).
-foreach ($f in $script, $Profilo, $PSCommandPath) {
-    icacls $f /inheritance:r /grant:r '*S-1-5-32-544:F' '*S-1-5-18:F' "${io}:M" | Out-Null
-    if ($LASTEXITCODE -ne 0) { Stop-Installa "Errore nei permessi di $f" }
+# Il backup legge sempre profilo.json dalla cartella del kit: se si e' usato un altro file, lo si copia li'.
+$profiloKit = Join-Path $PSScriptRoot 'profilo.json'
+if ((Resolve-Path -LiteralPath $Profilo).Path -ne $profiloKit) {
+    Copy-Item -LiteralPath $Profilo -Destination $profiloKit -Force
+    Write-Host "Profilo copiato in $profiloKit (e' quello che usa il backup)."
 }
-Write-Host 'Permessi dei file del kit limitati ad amministratori, SYSTEM e utente del PC.'
+# Il backup gira con privilegi elevati: chi puo' modificare questi file (o sostituirli, avendo accesso alla cartella)
+# otterrebbe l'esecuzione di codice come amministratore. La cartella del kit e il suo contenuto sono quindi
+# scrivibili solo da amministratori e SYSTEM; l'utente del PC li puo' solo leggere ed eseguire.
+# Per modificare il profilo o aggiornare il kit serve un editor o un terminale aperto come amministratore.
+icacls $PSScriptRoot /inheritance:r /T /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' "${io}:(OI)(CI)RX" | Out-Null
+if ($LASTEXITCODE -ne 0) { Stop-Installa "Errore nei permessi di $PSScriptRoot" }
+Write-Host 'Cartella del kit: scrittura solo per amministratori e SYSTEM (l''utente del PC puo'' solo leggere ed eseguire).'
 $triggers = @()
 foreach ($o in $orari) { $triggers += New-ScheduledTaskTrigger -Daily -At $o }
 $cls = Get-CimClass -Namespace 'Root/Microsoft/Windows/TaskScheduler' -ClassName 'MSFT_TaskSessionStateChangeTrigger'

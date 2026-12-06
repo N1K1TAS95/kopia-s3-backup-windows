@@ -29,7 +29,7 @@
   "esclusioni": [
     ".venv/", "venv/", "node_modules/", "__pycache__/",
     ".nuxt/", ".output/", ".uv-cache/", "obj/", ".vs/",
-    "desktop.ini", "~$*"
+    ".git/", "desktop.ini", "~$*"
   ],
 
   "email": {
