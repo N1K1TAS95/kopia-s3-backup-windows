@@ -1,0 +1,46 @@
+{
+  "bucket": "azienda-NOME-PC-backup",
+  "prefisso": "nome-pc",
+  "regione": "eu-south-1",
+
+  "orari": ["13:00", "16:45"],
+  "avviaSuBloccoSchermo": true,
+  "avviaSuDisconnessioneRdp": true,
+  "minutiMinimi": 45,
+
+  "retention": {
+    "latest": 3,
+    "hourly": 0,
+    "daily": 7,
+    "weekly": 4,
+    "monthly": 6,
+    "annual": 0
+  },
+  "compressione": "zstd-fastest",
+
+  "sorgenti": [
+    "%USERPROFILE%\\Documents",
+    "%USERPROFILE%\\Desktop",
+    "%APPDATA%\\Microsoft\\Signatures",
+    "%LOCALAPPDATA%\\Microsoft\\Outlook\\RoamCache",
+    "C:\\Scripts"
+  ],
+
+  "esclusioni": [
+    ".venv/", "venv/", "node_modules/", "__pycache__/",
+    ".nuxt/", ".output/", ".uv-cache/", "obj/", ".vs/",
+    "desktop.ini", "~$*"
+  ],
+
+  "email": {
+    "abilitata": false,
+    "server": "smtp.example.com",
+    "porta": 587,
+    "utente": "backup@example.com",
+    "identity": "",
+    "da": "backup@example.com",
+    "a": "amministratore@example.com",
+    "cc": "",
+    "gravitaMinima": "warning"
+  }
+}

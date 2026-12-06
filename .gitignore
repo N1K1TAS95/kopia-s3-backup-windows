@@ -1,0 +1,8 @@
+# Configurazione specifica di ogni PC
+profilo.json
+profilo.*.json
+!profilo.modello.json
+
+# Log e file temporanei
+*.log
+ultimo-ok.txt
