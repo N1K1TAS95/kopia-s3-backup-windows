@@ -182,6 +182,11 @@ Le versioni precedenti usavano `kopia-s3-sorgenti.txt` e i parametri `-Bucket` /
 3. Rilancia `kopia-s3-installa.ps1` come amministratore: il repository esistente viene riutilizzato.
 4. Cancella `kopia-s3-sorgenti.txt`: non viene più letto.
 
+Se il PC è stato installato con una versione di `kopia-s3-installa.ps1` precedente alla correzione di esclusioni e permessi, rilancia lo script aggiornato come amministratore. Quelle versioni avevano due difetti:
+
+- **esclusioni non applicate**: la policy globale restava senza esclusioni (nemmeno `.git/`). Si verifica con `kopia policy show --global`;
+- **permessi della cartella del kit**: i file che ereditavano i permessi restavano senza alcun permesso, compreso `profilo.json`. Il backup finiva con codice 3 e altri script nella cartella non partivano. I file con permessi propri restavano invece modificabili dall'utente del PC.
+
 
 ## Sviluppo
 

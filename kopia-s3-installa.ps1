@@ -188,9 +188,22 @@ $polArgs = @("--config-file=$cfg", 'policy', 'set', '--global',
     "--keep-monthly=$(Get-Valore $ret 'monthly' 6)",
     "--keep-annual=$(Get-Valore $ret 'annual' 0)",
     "--compression=$compress", '--enable-volume-shadow-copy=when-available', '--clear-ignore')
-foreach ($e in $esclusioni) { $polArgs += "--add-ignore=$e" }
 & $kopia @polArgs
 if ($LASTEXITCODE -ne 0) { Stop-Installa 'Errore nelle policy.' }
+# Le esclusioni vanno aggiunte con un secondo comando: se --clear-ignore e --add-ignore sono nello stesso
+# comando, Kopia applica solo la cancellazione e la policy resta senza esclusioni.
+if ($esclusioni.Count -gt 0) {
+    $ignArgs = @("--config-file=$cfg", 'policy', 'set', '--global')
+    foreach ($e in $esclusioni) { $ignArgs += "--add-ignore=$e" }
+    & $kopia @ignArgs
+    if ($LASTEXITCODE -ne 0) { Stop-Installa 'Errore nelle esclusioni.' }
+}
+# Controllo: le esclusioni devono risultare nella policy globale.
+$polJson = (& $kopia --config-file=$cfg policy show --global --json 2>$null) -join "`n"
+$ignorate = @()
+try { $ignorate = @(($polJson | ConvertFrom-Json).files.ignore) } catch { }
+$assenti = @($esclusioni | Where-Object { $ignorate -notcontains $_ })
+if ($assenti.Count -gt 0) { Stop-Installa "Esclusioni non applicate alla policy globale: $($assenti -join ', ')" }
 Write-Host "Policy globale aggiornata ($($esclusioni.Count) esclusioni)." -ForegroundColor Green
 
 # --- 3. Attivita' pianificata ---
@@ -205,8 +218,25 @@ if ((Resolve-Path -LiteralPath $Profilo).Path -ne $profiloKit) {
 # otterrebbe l'esecuzione di codice come amministratore. La cartella del kit e il suo contenuto sono quindi
 # scrivibili solo da amministratori e SYSTEM; l'utente del PC li puo' solo leggere ed eseguire.
 # Per modificare il profilo o aggiornare il kit serve un editor o un terminale aperto come amministratore.
-icacls $PSScriptRoot /inheritance:r /T /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' "${io}:(OI)(CI)RX" | Out-Null
-if ($LASTEXITCODE -ne 0) { Stop-Installa "Errore nei permessi di $PSScriptRoot" }
+# 1) La cartella riceve in un solo passo un elenco completo e protetto (niente ereditarieta' dal disco, niente
+#    altre voci): non si usa icacls /T con (OI)(CI), che sui file che ereditavano lascia un elenco vuoto
+#    (file illeggibili anche per il backup) e non tocca i file con permessi propri.
+# 2) Tutto il contenuto torna a ereditare dalla cartella (icacls /reset), anche i file con permessi propri.
+$ereditaTutto = [Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
+$acl = New-Object Security.AccessControl.DirectorySecurity
+$acl.SetAccessRuleProtection($true, $false)
+foreach ($r in @(
+        @((New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-544'), 'FullControl'),
+        @((New-Object Security.Principal.SecurityIdentifier 'S-1-5-18'), 'FullControl'),
+        @([Security.Principal.WindowsIdentity]::GetCurrent().User, 'ReadAndExecute'))) {
+    $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($r[0], $r[1], $ereditaTutto, 'None', 'Allow')))
+}
+try { (Get-Item -LiteralPath $PSScriptRoot).SetAccessControl($acl) }
+catch { Stop-Installa "Errore nei permessi di ${PSScriptRoot}: $_" }
+if (Get-ChildItem -LiteralPath $PSScriptRoot -Force) {
+    icacls (Join-Path $PSScriptRoot '*') /reset /T /C /Q | Out-Null
+    if ($LASTEXITCODE -ne 0) { Stop-Installa "Errore nei permessi dei file in $PSScriptRoot" }
+}
 Write-Host 'Cartella del kit: scrittura solo per amministratori e SYSTEM (l''utente del PC puo'' solo leggere ed eseguire).'
 $triggers = @()
 foreach ($o in $orari) { $triggers += New-ScheduledTaskTrigger -Daily -At $o }
