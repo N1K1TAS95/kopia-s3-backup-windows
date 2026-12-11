@@ -99,6 +99,7 @@ Esempi:
 |---|---|---|---|
 | Gmail | `smtp.gmail.com` | `587` | password per le app (verifica in due passaggi attiva) |
 | Microsoft 365 | `smtp.office365.com` | `587` | password dell'account; l'SMTP autenticato va abilitato per la casella |
+| Aruba (caselle di dominio) | `smtps.aruba.it` | `587` (non `465`) | quella della casella; il mittente (`da`) deve essere la casella stessa |
 | Server SMTP aziendale / hosting | quello del provider | `587` (o `25`) | quella della casella |
 
 **Sicurezza del collegamento.** Kopia non ha un'opzione per scegliere il tipo di cifratura: usa STARTTLS quando il server lo offre. Preferisci quindi la porta **587**. La porta 465 (TLS implicito) probabilmente non funziona: se la mail di prova non arriva, cambia porta.
